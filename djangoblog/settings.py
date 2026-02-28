@@ -106,18 +106,27 @@ WSGI_APPLICATION = 'djangoblog.wsgi.application'
 # https://docs.djangoproject.com/en/1.10/ref/settings/#databases
 
 
-DATABASES = {
-    'default': {
-        'ENGINE': 'django.db.backends.mysql',
-        'NAME': os.environ.get('DJANGO_MYSQL_DATABASE') or 'djangoblog',
-        'USER': os.environ.get('DJANGO_MYSQL_USER') or 'root',
-        'PASSWORD': os.environ.get('DJANGO_MYSQL_PASSWORD') or 'root',
-        'HOST': os.environ.get('DJANGO_MYSQL_HOST') or '127.0.0.1',
-        'PORT': int(
-            os.environ.get('DJANGO_MYSQL_PORT') or 3306),
-        'OPTIONS': {
-            'charset': 'utf8mb4'},
-    }}
+# Database configuration - 优先使用环境变量，否则使用SQLite（开发环境）
+if os.environ.get('DJANGO_MYSQL_DATABASE'):
+    DATABASES = {
+        'default': {
+            'ENGINE': 'django.db.backends.mysql',
+            'NAME': os.environ.get('DJANGO_MYSQL_DATABASE'),
+            'USER': os.environ.get('DJANGO_MYSQL_USER') or 'root',
+            'PASSWORD': os.environ.get('DJANGO_MYSQL_PASSWORD') or 'root',
+            'HOST': os.environ.get('DJANGO_MYSQL_HOST') or '127.0.0.1',
+            'PORT': int(os.environ.get('DJANGO_MYSQL_PORT') or 3306),
+            'OPTIONS': {
+                'charset': 'utf8mb4'},
+        }}
+else:
+    # 开发环境使用SQLite
+    DATABASES = {
+        'default': {
+            'ENGINE': 'django.db.backends.sqlite3',
+            'NAME': BASE_DIR / 'db.sqlite3',
+        }
+    }
 
 # Password validation
 # https://docs.djangoproject.com/en/1.10/ref/settings/#auth-password-validators

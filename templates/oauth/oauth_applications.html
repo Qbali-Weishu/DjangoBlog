@@ -2,16 +2,13 @@
 {% load static %}
 <div class="widget-login flex items-center gap-3 flex-wrap">
     {% if apps %}
-        <small class="text-sm text-gray-600 dark:text-gray-400">
-            {% trans 'quick login' %}:
-        </small>
         <div class="flex gap-2 flex-wrap">
             {% for icon,url in apps %}
                 <a href="{{ url }}"
                    rel="nofollow"
                    hx-boost="false"
-                   class="inline-flex items-center justify-center w-10 h-10 rounded-lg border border-gray-300 dark:border-gray-600 hover:border-primary-500 dark:hover:border-primary-400 transition-colors bg-white dark:bg-gray-800 hover:bg-gray-50 dark:hover:bg-gray-700"
-                   title="使用 {{ icon }} 登录">
+                   class="inline-flex items-center justify-center w-10 h-10 rounded-xl border border-[#e8ddd4] hover:border-[#d4c4b7] transition-all duration-300 bg-[#fdfbf7] hover:bg-[#f5f2eb] hover:scale-110"
+                   title="{% trans 'Login with' %} {{ icon }}">
                     <span class="icon-sn-{{ icon }}"></span>
                 </a>
             {% endfor %}
