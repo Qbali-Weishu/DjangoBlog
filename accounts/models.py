@@ -10,6 +10,7 @@ from djangoblog.utils import get_current_site
 
 class BlogUser(AbstractUser):
     nickname = models.CharField(_('nick name'), max_length=100, blank=True)
+    bio = models.TextField(_('bio'), max_length=500, blank=True, help_text=_('Personal introduction'))
     creation_time = models.DateTimeField(_('creation time'), default=now)
     last_modify_time = models.DateTimeField(_('last modify time'), default=now)
     source = models.CharField(_('create source'), max_length=100, blank=True)

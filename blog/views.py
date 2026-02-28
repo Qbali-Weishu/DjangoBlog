@@ -95,6 +95,23 @@ class ArticleDetailView(DetailView):
     pk_url_kwarg = 'article_id'
     context_object_name = "article"
 
+    def dispatch(self, request, *args, **kwargs):
+        """
+        检查用户登录状态，用于评论功能
+        文章详情始终可见，评论需要登录
+        """
+        from accounts.views import get_user_from_token
+
+        user = get_user_from_token(request)
+
+        # 标记用户登录状态，用于模板判断是否显示评论框
+        if user is None:
+            request.require_auth_modal = False  # 不强制显示登录模态框，允许查看文章
+        else:
+            request.require_auth_modal = False
+
+        return super().dispatch(request, *args, **kwargs)
+
     def get_context_data(self, **kwargs):
         comment_form = CommentForm()
 

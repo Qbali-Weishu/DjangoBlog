@@ -28,6 +28,7 @@ from djangoblog.admin_site import admin_site
 from djangoblog.elasticsearch_backend import ElasticSearchModelSearchForm
 from djangoblog.feeds import DjangoBlogFeed
 from djangoblog.sitemap import ArticleSiteMap, CategorySiteMap, StaticViewSitemap, TagSiteMap, UserSiteMap
+from accounts import views as accounts_views
 
 sitemaps = {
 
@@ -57,6 +58,7 @@ urlpatterns = [
     path('i18n/', include('django.conf.urls.i18n')),
     path('health/', health_check, name='health_check'),
 ]
+
 urlpatterns += i18n_patterns(
     re_path(r'^admin/', admin_site.urls),
     re_path(r'', include('blog.urls', namespace='blog')),
@@ -72,7 +74,17 @@ urlpatterns += i18n_patterns(
             name='search'),
     re_path(r'', include('servermanager.urls', namespace='servermanager')),
     re_path(r'', include('owntracks.urls', namespace='owntracks'))
-    , prefix_default_language=False) + static(settings.STATIC_URL, document_root=settings.STATIC_ROOT)
+    , prefix_default_language=False)
+
+# API endpoints for auth modal - 放在i18n_patterns之后，避免被语言中间件影响
+urlpatterns += [
+    path('api/auth/login/', accounts_views.APILoginView.as_view(), name='api_login'),
+    path('api/auth/register/', accounts_views.APIRegisterView.as_view(), name='api_register'),
+    path('api/auth/verify/', accounts_views.APITokenVerifyView.as_view(), name='api_verify_token'),
+]
+
+urlpatterns += static(settings.STATIC_URL, document_root=settings.STATIC_ROOT)
+
 if settings.DEBUG:
     urlpatterns += static(settings.MEDIA_URL,
                           document_root=settings.MEDIA_ROOT)

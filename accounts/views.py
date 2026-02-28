@@ -1,4 +1,7 @@
 import logging
+import uuid
+from datetime import datetime, timedelta
+
 from django.utils.translation import gettext_lazy as _
 from django.conf import settings
 from django.contrib import auth
@@ -7,7 +10,7 @@ from django.contrib.auth import get_user_model
 from django.contrib.auth import logout
 from django.contrib.auth.forms import AuthenticationForm
 from django.contrib.auth.hashers import make_password
-from django.http import HttpResponseRedirect, HttpResponseForbidden
+from django.http import HttpResponseRedirect, HttpResponseForbidden, JsonResponse
 from django.http.request import HttpRequest
 from django.http.response import HttpResponse
 from django.shortcuts import get_object_or_404
@@ -15,6 +18,8 @@ from django.shortcuts import render
 from django.urls import reverse
 from django.utils.http import url_has_allowed_host_and_scheme
 from django.views import View
+from django.views.decorators.csrf import csrf_exempt
+from django.utils.decorators import method_decorator
 
 from djangoblog.utils import send_email, get_sha256, get_current_site, generate_code, delete_sidebar_cache
 from djangoblog.base_views import SecureFormView, LoginFormView, LogoutRedirectView
@@ -23,6 +28,50 @@ from .forms import RegisterForm, LoginForm, ForgetPasswordForm, ForgetPasswordCo
 from .models import BlogUser
 
 logger = logging.getLogger(__name__)
+
+
+# Token 存储（生产环境建议使用 Redis 或数据库）
+# 格式: {token: {'user_id': user_id, 'expires': datetime}}
+_auth_tokens = {}
+
+
+def generate_auth_token(user_id):
+    """生成24小时有效的认证token"""
+    token = str(uuid.uuid4())
+    expires = datetime.now() + timedelta(hours=24)
+    _auth_tokens[token] = {
+        'user_id': user_id,
+        'expires': expires
+    }
+    return token
+
+
+def validate_auth_token(token):
+    """验证token是否有效"""
+    if not token or token not in _auth_tokens:
+        return None
+    token_data = _auth_tokens[token]
+    if datetime.now() > token_data['expires']:
+        del _auth_tokens[token]
+        return None
+    return token_data['user_id']
+
+
+def get_user_from_token(request):
+    """从请求中获取用户（优先从token）"""
+    # 先检查cookie中的token
+    token = request.COOKIES.get('auth_token')
+    if token:
+        user_id = validate_auth_token(token)
+        if user_id:
+            try:
+                return BlogUser.objects.get(id=user_id)
+            except BlogUser.DoesNotExist:
+                pass
+    # 回退到Django默认的session认证
+    if request.user.is_authenticated:
+        return request.user
+    return None
 
 
 # Create your views here.
@@ -61,6 +110,7 @@ class RegisterView(SecureFormView):
                             如果上面链接无法打开，请将此链接复制至浏览器。
                             {url}
                             """.format(url=url)
+            print(url,'is url')
             send_email(
                 emailto=[
                     user.email,
@@ -224,3 +274,221 @@ class ForgetPasswordEmailCode(View):
         utils.set_code(to_email, code)
 
         return HttpResponse("ok")
+
+
+@method_decorator(csrf_exempt, name='dispatch')
+class APILoginView(View):
+    """
+    API登录视图 - 返回JSON响应
+    """
+    def post(self, request: HttpRequest):
+        from django.middleware.csrf import get_token
+        # 确保CSRF token被设置
+        get_token(request)
+
+        username = request.POST.get('username')
+        password = request.POST.get('password')
+        remember_val = request.POST.get('remember', 'false')
+        remember = remember_val == 'true' or remember_val == True
+
+        errors = {}
+
+        if not username:
+            errors['username'] = _('Username is required')
+        if not password:
+            errors['password'] = _('Password is required')
+
+        if errors:
+            return JsonResponse({
+                'success': False,
+                'errors': errors
+            })
+
+        # 验证用户
+        from django.contrib.auth import authenticate
+        user = authenticate(request, username=username, password=password)
+
+        if user is None:
+            return JsonResponse({
+                'success': False,
+                'errors': {
+                    'general': _('Invalid username or password')
+                }
+            })
+
+        if not user.is_active:
+            return JsonResponse({
+                'success': False,
+                'errors': {
+                    'general': _('Account is not activated. Please check your email.')
+                }
+            })
+
+        # 登录用户
+        auth.login(request, user)
+        delete_sidebar_cache()
+
+        # 设置session过期时间
+        if remember:
+            request.session.set_expiry(settings.REMEMBER_ME_LOGIN_TTL)
+        else:
+            request.session.set_expiry(settings.SESSION_COOKIE_AGE)
+
+        # 生成token
+        token = generate_auth_token(user.id)
+
+        response = JsonResponse({
+            'success': True,
+            'token': token,
+            'user': {
+                'id': user.id,
+                'username': user.username,
+                'email': user.email,
+                'nickname': user.nickname if hasattr(user, 'nickname') else ''
+            }
+        })
+
+        # 设置cookie
+        cookie_max_age = settings.REMEMBER_ME_LOGIN_TTL if remember else settings.SESSION_COOKIE_AGE
+        response.set_cookie(
+            'logged_user',
+            'true',
+            max_age=cookie_max_age,
+            httponly=False,
+            samesite='Lax'
+        )
+
+        return response
+
+
+@method_decorator(csrf_exempt, name='dispatch')
+class APIRegisterView(View):
+    """
+    API注册视图 - 返回JSON响应
+    """
+    def post(self, request: HttpRequest):
+        from django.middleware.csrf import get_token
+        # 确保CSRF token被设置
+        get_token(request)
+
+        username = request.POST.get('username')
+        email = request.POST.get('email')
+        password1 = request.POST.get('password1')
+        password2 = request.POST.get('password2')
+        bio = request.POST.get('bio', '')
+
+        errors = {}
+
+        # 验证用户名
+        if not username:
+            errors['username'] = _('Username is required')
+        elif len(username) < 3:
+            errors['username'] = _('Username must be at least 3 characters')
+        elif BlogUser.objects.filter(username=username).exists():
+            errors['username'] = _('Username already exists')
+
+        # 验证邮箱
+        if not email:
+            errors['email'] = _('Email is required')
+        elif BlogUser.objects.filter(email=email).exists():
+            errors['email'] = _('Email already exists')
+
+        # 验证密码
+        if not password1:
+            errors['password1'] = _('Password is required')
+        elif len(password1) < 8:
+            errors['password1'] = _('Password must be at least 8 characters')
+
+        if password1 != password2:
+            errors['password2'] = _('Passwords do not match')
+
+        if errors:
+            return JsonResponse({
+                'success': False,
+                'errors': errors
+            })
+
+        # 创建用户
+        try:
+            user = BlogUser.objects.create_user(
+                username=username,
+                email=email,
+                password=password1,
+                bio=bio,
+                is_active=True,  # 直接激活，跳过邮箱验证
+                source='Register'
+            )
+
+            # 自动登录
+            auth.login(request, user)
+            delete_sidebar_cache()
+
+            # 生成token
+            token = generate_auth_token(user.id)
+
+            response = JsonResponse({
+                'success': True,
+                'token': token,
+                'user': {
+                    'id': user.id,
+                    'username': user.username,
+                    'email': user.email,
+                    'nickname': user.nickname if hasattr(user, 'nickname') else ''
+                }
+            })
+
+            # 设置cookie
+            response.set_cookie(
+                'logged_user',
+                'true',
+                max_age=settings.SESSION_COOKIE_AGE,
+                httponly=False,
+                samesite='Lax'
+            )
+
+            return response
+
+        except Exception as e:
+            logger.error(f"Registration error: {e}")
+            return JsonResponse({
+                'success': False,
+                'errors': {
+                    'general': _('Registration failed, please try again')
+                }
+            })
+
+
+@method_decorator(csrf_exempt, name='dispatch')
+class APITokenVerifyView(View):
+    """
+    API Token验证视图
+    """
+    def get(self, request: HttpRequest):
+        token = request.GET.get('token') or request.COOKIES.get('auth_token')
+
+        if not token:
+            return JsonResponse({
+                'valid': False,
+                'message': _('Token not provided')
+            })
+
+        user_id = validate_auth_token(token)
+
+        if user_id:
+            try:
+                user = BlogUser.objects.get(id=user_id)
+                return JsonResponse({
+                    'valid': True,
+                    'user': {
+                        'id': user.id,
+                        'username': user.username,
+                        'email': user.email
+                    }
+                })
+            except BlogUser.DoesNotExist:
+                pass
+
+        return JsonResponse({
+            'valid': False,
+            'message': _('Invalid or expired token')
+        })
